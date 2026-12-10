@@ -46,7 +46,23 @@ DOWNLOADS.mkdir(parents=True, exist_ok=True)
 
 PORT = int(os.environ.get("PORT", os.environ.get("DEJATVER_PORT", "8765")))
 HOST = os.environ.get("DEJATVER_HOST", "0.0.0.0")
-VERSION = "v2.8-retry"
+VERSION = "v2.9-cobalt"
+
+# Cobalt: segunda vía de descarga cuando yt-dlp no puede con YouTube
+# desde la IP del servidor. API pública y gratis, sin cuenta ni llave.
+# La oficial (api.cobalt.tools) bloquea peticiones de servidor con
+# Cloudflare 403, así que se usan instancias de la comunidad que
+# aceptan POST directo (ver cobalt.directory). Verificado 10-dic-2026:
+# rue-cobalt.xenon.zone y cobaltapi.cjs.nz responden; otras piden
+# JWT (squair, qwkuns, rpkiinval, lamps-dev) o se caen. OJO: Cobalt
+# tampoco pudo con Los Dos Carnales (error.api.youtube.login en las
+# dos instancias, audio y video), pero sí descargó otros videos
+# (Rick Astley MP3 real, 8.5 MB, 213 s). Es un respaldo parcial.
+COBALT_APIS = ["https://rue-cobalt.xenon.zone/",
+               "https://cobaltapi.cjs.nz/"]
+COBALT_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+             "AppleWebKit/537.36 (KHTML, like Gecko) "
+             "Chrome/131.0.0.0 Safari/537.36")
 
 # Clientes de YouTube en orden: las IP de servidores (Render, etc.) reciben
 # "Sign in to confirm you're not a bot" con el cliente web; yt-dlp prueba
@@ -565,6 +581,83 @@ def download_video_one(url, fmt, subs=None):
     return max(after, key=lambda p: p.stat().st_mtime), None
 
 
+def cobalt_download(url, fmt):
+    """Descarga con la API de Cobalt (respaldo cuando yt-dlp falla).
+    fmt: mp3 | mp4 | mkv (mkv se saca remuxeando el mp4 con ffmpeg).
+    Devuelve (Path, None) o (None, error). Sin subtítulos por esta vía."""
+    if fmt == "mp3":
+        body = {"url": url, "downloadMode": "audio", "audioFormat": "mp3",
+                "audioBitrate": "320", "filenameStyle": "basic"}
+        want_ext = ".mp3"
+    else:
+        body = {"url": url, "downloadMode": "auto", "videoQuality": "max",
+                "filenameStyle": "basic"}
+        want_ext = ".mp4"
+    headers = {"Accept": "application/json", "Content-Type": "application/json",
+               "User-Agent": COBALT_UA, "Accept-Language": "es-MX,es;q=0.9",
+               "Origin": "https://cobalt.tools", "Referer": "https://cobalt.tools/"}
+    last_err = "Cobalt no respondió"
+    # Las instancias de la comunidad son inestables: se reintenta 2 veces
+    # por API (nuevo túnel cada vez) antes de pasar a la siguiente.
+    for api in COBALT_APIS:
+        for _try in range(2):
+            try:
+                req = urllib.request.Request(api, data=json.dumps(body).encode(),
+                                             headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    data = json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                try:
+                    data = json.loads(e.read().decode() or "{}")
+                except Exception:
+                    data = {}
+                last_err = (data.get("error") or {}).get("code") or f"HTTP {e.code}"
+                break
+            except Exception as e:
+                last_err = str(e)[:200]
+                continue
+            status = data.get("status")
+            file_url = data.get("url")
+            if status == "picker" and data.get("picker"):
+                file_url = (data["picker"][0] or {}).get("url")
+                status = "tunnel" if file_url else status
+            if status not in ("tunnel", "stream", "redirect") or not file_url:
+                last_err = (data.get("error") or {}).get("code") or f"sin enlace ({status})"
+                break
+            fname = safe_filename(data.get("filename") or "descarga") or "descarga"
+            if not fname.lower().endswith(want_ext):
+                fname += want_ext
+            dest = DOWNLOADS / fname
+            try:
+                freq = urllib.request.Request(file_url, headers={"User-Agent": COBALT_UA})
+                with urllib.request.urlopen(freq, timeout=600) as r:
+                    with open(dest, "wb") as f:
+                        while True:
+                            chunk = r.read(1 << 20)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+            except Exception as e:
+                last_err = f"no se pudo bajar el archivo de Cobalt: {e}"[:200]
+                dest.unlink(missing_ok=True)
+                continue
+            if dest.stat().st_size < 10_000:
+                dest.unlink(missing_ok=True)
+                last_err = "Cobalt devolvió un archivo vacío"
+                continue
+            if fmt == "mkv":
+                mkv = dest.with_suffix(".mkv")
+                r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(dest),
+                                    "-c", "copy", str(mkv)],
+                                   capture_output=True, text=True, timeout=600)
+                dest.unlink(missing_ok=True)
+                if r.returncode != 0 or not mkv.exists():
+                    return None, "Cobalt bajó el video pero no se pudo pasar a MKV"
+                return mkv, None
+            return dest, None
+    return None, last_err
+
+
 def resolve_candidates(vid_or_url, title_hint=None):
     """Convierte un id, una URL o un título en una lista de URLs a probar, en orden."""
     if YOUTUBE_ID_RE.match(vid_or_url):
@@ -634,8 +727,16 @@ def download_video(vid_or_url, fmt, title_hint=None, subs=None):
                                  "file": fpath.name})
                 return fpath, None, attempts
             reason, msg = classify_download_error(err)
+        # Respaldo Cobalt (otra vía, otros servidores) antes de rendirse.
+        cpath, cerr = cobalt_download(url, fmt)
+        if cpath:
+            attempts.append({"source": "Cobalt", "url": url, "ok": True,
+                             "file": cpath.name})
+            return cpath, None, attempts
         attempts.append({"source": domain_name(url), "url": url, "ok": False,
                          "reason": reason, "error": msg})
+        attempts.append({"source": "Cobalt", "url": url, "ok": False,
+                         "reason": "cobalt", "error": cerr})
     return None, attempts[-1]["error"] if attempts else "sin fuentes", attempts
 
 

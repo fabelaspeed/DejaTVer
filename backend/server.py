@@ -53,7 +53,8 @@ VERSION = "v2.6-multi-client"
 # cada cliente hasta que uno devuelva el video. Sin cuentas ni cookies.
 # (player_skip=webpage,configs NO se usa: rompe yt-dlp 2026.12.06 con
 # "cannot access local variable 'new_player_ytcfg'".)
-YT_ARGS = ["--extractor-args", "youtube:player_client=android,ios,web"]
+YT_ARGS = ["--extractor-args",
+           "youtube:player_client=android,ios,web,tv_embedded,mediaconnect"]
 
 # Catálogo verificado (no inventado): El Internado Laguna Negra
 # 7 temporadas, 71 capítulos. Fuente: fichas de Prime Video / Netflix / Atresplayer.

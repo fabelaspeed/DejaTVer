@@ -46,12 +46,14 @@ DOWNLOADS.mkdir(parents=True, exist_ok=True)
 
 PORT = int(os.environ.get("PORT", os.environ.get("DEJATVER_PORT", "8765")))
 HOST = os.environ.get("DEJATVER_HOST", "0.0.0.0")
-VERSION = "v2.5-android-client"
+VERSION = "v2.6-multi-client"
 
-# Cliente Android de YouTube: las IP de servidores (Render, etc.) reciben
-# "Sign in to confirm you're not a bot" con el cliente web; el cliente
-# Android lo evita en la mayoría de los videos. Sin cuentas ni cookies.
-YT_ARGS = ["--extractor-args", "youtube:player_client=android"]
+# Clientes de YouTube en orden: las IP de servidores (Render, etc.) reciben
+# "Sign in to confirm you're not a bot" con el cliente web; yt-dlp prueba
+# cada cliente hasta que uno devuelva el video. Sin cuentas ni cookies.
+# (player_skip=webpage,configs NO se usa: rompe yt-dlp 2026.12.06 con
+# "cannot access local variable 'new_player_ytcfg'".)
+YT_ARGS = ["--extractor-args", "youtube:player_client=android,ios,web"]
 
 # Catálogo verificado (no inventado): El Internado Laguna Negra
 # 7 temporadas, 71 capítulos. Fuente: fichas de Prime Video / Netflix / Atresplayer.

@@ -46,7 +46,7 @@ DOWNLOADS.mkdir(parents=True, exist_ok=True)
 
 PORT = int(os.environ.get("PORT", os.environ.get("DEJATVER_PORT", "8765")))
 HOST = os.environ.get("DEJATVER_HOST", "0.0.0.0")
-VERSION = "v2.6-multi-client"
+VERSION = "v2.7-cookies"
 
 # Clientes de YouTube en orden: las IP de servidores (Render, etc.) reciben
 # "Sign in to confirm you're not a bot" con el cliente web; yt-dlp prueba
@@ -55,6 +55,13 @@ VERSION = "v2.6-multi-client"
 # "cannot access local variable 'new_player_ytcfg'".)
 YT_ARGS = ["--extractor-args",
            "youtube:player_client=android,ios,web,tv_embedded,mediaconnect"]
+
+# Cookies de la propia cuenta de YouTube (opcional): si existe el archivo,
+# yt-dlp lo usa y YouTube ve la sesión del usuario en vez de la IP del
+# servidor. El archivo NUNCA se sube a GitHub; en Render vive como
+# Secret File en /etc/secrets/cookies.txt. Sin archivo, todo sigue igual.
+COOKIES_FILE = Path(os.environ.get("DEJATVER_COOKIES", "/etc/secrets/cookies.txt"))
+COOKIE_ARGS = ["--cookies", str(COOKIES_FILE)] if COOKIES_FILE.exists() else []
 
 # Catálogo verificado (no inventado): El Internado Laguna Negra
 # 7 temporadas, 71 capítulos. Fuente: fichas de Prime Video / Netflix / Atresplayer.
@@ -162,7 +169,7 @@ def yt_search(query, limit=10):
 def yt_probe(url):
     """Comprueba si yt-dlp puede leer una URL (sin descargar). Devuelve
     dict con título/duración/uploader, o (None, motivo)."""
-    cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS, "-J", "--no-download",
+    cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS, *COOKIE_ARGS, "-J", "--no-download",
            "--no-playlist", "--no-warnings", url]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
@@ -349,7 +356,7 @@ def find_series(query):
 def info_for_url(url):
     """Info de un enlace pegado (estilo SaveFrom): título, canal, duración
     y miniatura, sin descargar nada. Devuelve dict o None."""
-    cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS, "-j", "--no-playlist",
+    cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS, *COOKIE_ARGS, "-j", "--no-playlist",
            "--no-warnings", url]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -513,12 +520,12 @@ def download_video_one(url, fmt, subs=None):
     fmt: mp3 | mp4 | mkv. subs: None, o idioma(s) como 'es', 'en' o 'es,en':
     descarga e incrusta los subtítulos en el video (mp4/mkv)."""
     if fmt == "mp3":
-        cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS, "-x", "--audio-format", "mp3",
+        cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS, *COOKIE_ARGS, "-x", "--audio-format", "mp3",
                "--audio-quality", "0", "-o", str(DOWNLOADS / "%(title)s.%(ext)s"),
                "--no-warnings", url]
         ext = ".mp3"
     elif fmt == "mkv":
-        cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS,
+        cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS, *COOKIE_ARGS,
                "-f", "bv*+ba/b",
                "--format-sort", "res,fps,codec",
                "--merge-output-format", "mkv",
@@ -528,7 +535,7 @@ def download_video_one(url, fmt, subs=None):
     else:
         # MP4 siempre en la mejor calidad: mejor video + mejor audio, sin
         # limitar a ext=mp4 (eso capaba la resolución). ffmpeg lo mete en MP4.
-        cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS,
+        cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS, *COOKIE_ARGS,
                "-f", "bv*+ba/b",
                "--format-sort", "res,fps,codec",
                "--merge-output-format", "mp4",
@@ -577,7 +584,7 @@ def resolve_candidates(vid_or_url, title_hint=None):
 def download_subtitles_one(url, lang="es"):
     """Baja solo los subtítulos (.srt) de un video. Devuelve (Path, None) o (None, error)."""
     lang = re.sub(r"[^a-zA-Z,]", "", lang) or "es"
-    cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS,
+    cmd = [sys.executable, "-m", "yt_dlp", *YT_ARGS, *COOKIE_ARGS,
            "--write-subs", "--write-auto-subs", "--sub-langs", lang,
            "--sub-format", "srt/best", "--skip-download",
            "-o", str(DOWNLOADS / "%(title)s.%(ext)s"),

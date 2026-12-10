@@ -1,1 +1,4 @@
-yt-dlp>=2026.12.6
+# yt-dlp desde master de GitHub: la 2026.12.6 estable trae un bug
+# ("cannot access local variable 'new_player_ytcfg'") que rompe la
+# extracción del cliente web de YouTube; en master ya está corregido.
+git+https://github.com/yt-dlp/yt-dlp.git@master

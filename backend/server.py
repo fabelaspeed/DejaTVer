@@ -46,7 +46,7 @@ DOWNLOADS.mkdir(parents=True, exist_ok=True)
 
 PORT = int(os.environ.get("PORT", os.environ.get("DEJATVER_PORT", "8765")))
 HOST = os.environ.get("DEJATVER_HOST", "0.0.0.0")
-VERSION = "v2.7-cookies"
+VERSION = "v2.8-retry"
 
 # Clientes de YouTube en orden: las IP de servidores (Render, etc.) reciben
 # "Sign in to confirm you're not a bot" con el cliente web; yt-dlp prueba
@@ -608,6 +608,9 @@ def download_subtitles_one(url, lang="es"):
 
 def download_video(vid_or_url, fmt, title_hint=None, subs=None):
     """Prueba las fuentes en orden hasta que una funcione.
+    El bloqueo de YouTube ("inicia sesión") es intermitente: a veces pasa
+    al reintentar, así que cada fuente se reintenta hasta 3 veces con
+    5 s de pausa cuando el fallo es de ese tipo.
     Devuelve (Path, None, intentos) o (None, error, intentos)."""
     candidates = resolve_candidates(vid_or_url, title_hint)
     if not candidates:
@@ -620,6 +623,17 @@ def download_video(vid_or_url, fmt, title_hint=None, subs=None):
                              "file": fpath.name})
             return fpath, None, attempts
         reason, msg = classify_download_error(err)
+        # Reintento solo para el bloqueo intermitente de YouTube.
+        tries = 1
+        while reason == "login" and tries < 3:
+            time.sleep(5)
+            tries += 1
+            fpath, err = download_video_one(url, fmt, subs=subs)
+            if fpath:
+                attempts.append({"source": domain_name(url), "url": url, "ok": True,
+                                 "file": fpath.name})
+                return fpath, None, attempts
+            reason, msg = classify_download_error(err)
         attempts.append({"source": domain_name(url), "url": url, "ok": False,
                          "reason": reason, "error": msg})
     return None, attempts[-1]["error"] if attempts else "sin fuentes", attempts

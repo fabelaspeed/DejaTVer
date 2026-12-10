@@ -10,9 +10,10 @@ ENV PYTHONUNBUFFERED=1 \
     DEJATVER_HOST=0.0.0.0 \
     PORT=8765
 
-# ffmpeg para unir video+audio y sacar MP3; curl para el healthcheck.
+# ffmpeg para unir video+audio y sacar MP3; curl para el healthcheck;
+# git para instalar yt-dlp desde su repo (requirements.txt).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg curl \
+    ffmpeg curl git \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
